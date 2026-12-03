@@ -40,6 +40,10 @@ private:
 
 public:
    ASCIIGeometry(ASCIIRenderer const*, Neat const&);
+   void Teardown() override {
+      ProducedFrom<ASCIIRenderer>::Teardown();
+      Things::Graphics::Teardown();
+   }
 
    auto MadeOfTriangles() const noexcept -> bool;
    auto GetVertices() const noexcept -> TMany<Vertex> const&;

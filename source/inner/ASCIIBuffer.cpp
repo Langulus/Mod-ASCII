@@ -6,6 +6,7 @@
 /// SPDX-License-Identifier: GPL-3.0-or-later                                 
 ///                                                                           
 #include "../ASCII.hpp"
+#include <algorithm>
 
 
 /// Default constructor                                                       
@@ -36,7 +37,7 @@ void ASCIIImage::Reset() {
 /// Resize the image                                                          
 void ASCIIImage::Resize(int x, int y) {
    LglsAssumeDev(x and y, "Invalid resize dimensions");
-   if (x == static_cast<int>(mView.mWidth)
+   if (mSymbols and x == static_cast<int>(mView.mWidth)
    and y == static_cast<int>(mView.mHeight))
       return;
 
@@ -80,10 +81,11 @@ ASCIIImage::Pixel ASCIIImage::GetPixel(int x, int y) const {
 ///   @param bg the color that will be used for the foreground                
 ///   @param f  the emphasis that will be used                                
 void ASCIIImage::Fill(::std::string_view s, RGBAf fg, RGBAf bg, Style f) {
-   mSymbols.Fill(s);
-   mFgColors.Fill(fg);
-   mBgColors.Fill(bg);
-   mStyle.Fill(f);
+   const auto pixels = mView.GetPixelCount();
+   std::fill_n(mSymbols.GetRaw(), pixels, s);
+   std::fill_n(mFgColors.GetRaw(), pixels, fg);
+   std::fill_n(mBgColors.GetRaw(), pixels, bg);
+   std::fill_n(mStyle.GetRaw(), pixels, f);
 }
 
 /// Iterate all pixels using the local Pixel representation                   

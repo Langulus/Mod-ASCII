@@ -9,6 +9,7 @@
 #include "../Export.hpp"
 #include <Langulus/CppAPI/Image.hpp>
 #include <Langulus/Verbs/Compare.hpp>
+#include <algorithm>
 
 
 ///                                                                           
@@ -34,7 +35,7 @@ public:
 
    void Resize(int x, int y) {
       LglsAssumeDev(x and y, "Invalid resize dimensions");
-      if (x == static_cast<int>(mView.mWidth)
+      if (mData and x == static_cast<int>(mView.mWidth)
       and y == static_cast<int>(mView.mHeight))
          return;
 
@@ -56,7 +57,7 @@ public:
    }
 
    void Fill(T const& v) {
-      mData.Fill(v);
+      std::fill_n(mData.GetRaw(), mView.GetPixelCount(), v);
    }
 
    auto ForEachPixel(auto&& call) const {

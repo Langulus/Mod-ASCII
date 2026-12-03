@@ -26,6 +26,7 @@ SCENARIO("Renderer creation inside a window") {
 
    GIVEN("Init and shutdown cycles") {
       for (int repeat = 0; repeat != 10; ++repeat) {
+         REQUIRE(memoryState.Assert());
          // Create root entity                                          
          auto root = Thing::Root<false>("FTXUI", "ASCII");
          
@@ -48,7 +49,7 @@ SCENARIO("Renderer creation inside a window") {
       #if LANGULUS_FEATURE(MANAGED_REFLECTION)
          WHEN("A renderer is created via tokens") {
             auto window = root.CreatePartToken("Things::Window");
-            auto renderer = root.CreatePartToken("Renderer");
+            auto renderer = root.CreatePartToken("Things::Renderer");
             root.DumpHierarchy();
                
             REQUIRE(window);
@@ -63,8 +64,6 @@ SCENARIO("Renderer creation inside a window") {
          }
       #endif
 
-         // Check for memory leaks after each cycle                     
-         REQUIRE(memoryState.Assert());
       }
    }
 
@@ -99,7 +98,7 @@ SCENARIO("Drawing an empty window") {
             REQUIRE(interpret->IsSparse());
             REQUIRE(interpret->template CastsTo<Things::Image>());
 
-            Verbs::Compare compare {Colors::Red};
+            Verbs::Compare compare {Piecewise, Colors::Red};
             interpret.Then(compare);
 
             REQUIRE(compare.IsDone());
