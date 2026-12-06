@@ -160,13 +160,16 @@ SCENARIO("Drawing solid polygons") {
             REQUIRE(interpret->IsSparse());
             REQUIRE(interpret->template CastsTo<Things::Image>());
 
-            /*Verbs::Compare compare {"polygons.png"};
-            interpret.Then(compare);
-
-            REQUIRE(compare.IsDone());
-            REQUIRE(compare->GetCount() == 1);
-            REQUIRE(compare->IsDense());
-            REQUIRE(compare.GetOutput() == Compared::Equal);*/
+            const auto& image = interpret->As<Things::Image>();
+            const auto colors = image.GetDataList<Tags::Color>();
+            REQUIRE(colors);
+            REQUIRE(colors->GetCount() >= 2);
+            const auto& background = (*colors)[1].As<TMany<Math::RGBAf>>();
+            REQUIRE(background.GetCount() == image.GetView().GetPixelCount());
+            bool drawn = false;
+            for (const auto& pixel : background)
+               drawn |= pixel != Math::RGBAf {Colors::Red};
+            REQUIRE(drawn);
 
             root.DumpHierarchy();
 
@@ -180,3 +183,69 @@ SCENARIO("Drawing solid polygons") {
    REQUIRE_FALSE(Allocator::CollectGarbage());
 }
 
+SCENARIO("Drawing an OBJ mesh") {
+   static MemoryState memoryState;
+   {
+      auto root = Thing::Root<false>(
+         "FTXUI", "ASCII", "FileSystem", "AssetsGeometry", "Physics"
+      );
+      root.CreateParts<Things::Window, Things::Renderer, Things::Layer, Things::World>();
+
+      auto object = root.CreateChild("OBJ");
+      object->CreatePart<Things::Renderable>();
+      object->CreatePart<Things::Mesh>("separate-indices.obj");
+      object->CreatePart<Things::Instance>(
+         Tags::Size {15}, Tags::Place {20, 20, 0}, Colors::White
+      );
+      root.Update(16ms);
+
+      Verbs::Interpret interpret(MetaDataOf<Things::Image*>());
+      interpret.In(&root).Run();
+      REQUIRE(interpret.IsDone());
+      REQUIRE(interpret->GetCount() == 1);
+      const auto& image = interpret->As<Things::Image>();
+      const auto colors = image.GetDataList<Tags::Color>();
+      REQUIRE(colors);
+      REQUIRE(colors->GetCount() >= 2);
+      const auto& background = (*colors)[1].As<TMany<Math::RGBAf>>();
+      REQUIRE(background.GetCount() == image.GetView().GetPixelCount());
+      bool drawn = false;
+      for (const auto& pixel : background)
+         drawn |= pixel != Math::RGBAf {Colors::Red};
+      REQUIRE(drawn);
+   }
+   REQUIRE(memoryState.Assert());
+   REQUIRE_FALSE(Allocator::CollectGarbage());
+}
+
+SCENARIO("Drawing the demo castle") {
+   static MemoryState memoryState;
+   {
+      auto root = Thing::Root<false>(
+         "FTXUI", "ASCII", "FileSystem", "AssetsGeometry", "Physics"
+      );
+      root.CreateParts<Things::Window, Things::Renderer, Things::Layer, Things::World>();
+      auto castle = root.CreateChild("Castle");
+      castle->CreatePart<Things::Renderable>();
+      castle->CreatePart<Things::Instance>(Tags::Size {450}, Tags::Place {0, -5, 0});
+      castle->CreatePart<Things::Mesh>("castle.obj");
+      root.Update(16ms);
+
+      Verbs::Interpret interpret(MetaDataOf<Things::Image*>());
+      interpret.In(&root).Run();
+      REQUIRE(interpret.IsDone());
+      REQUIRE(interpret->GetCount() == 1);
+      const auto& image = interpret->As<Things::Image>();
+      const auto colors = image.GetDataList<Tags::Color>();
+      REQUIRE(colors);
+      REQUIRE(colors->GetCount() >= 2);
+      const auto& background = (*colors)[1].As<TMany<Math::RGBAf>>();
+      REQUIRE(background.GetCount() == image.GetView().GetPixelCount());
+      bool drawn = false;
+      for (const auto& pixel : background)
+         drawn |= pixel != Math::RGBAf {Colors::Red};
+      REQUIRE(drawn);
+   }
+   REQUIRE(memoryState.Assert());
+   REQUIRE_FALSE(Allocator::CollectGarbage());
+}

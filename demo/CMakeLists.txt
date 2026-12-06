@@ -16,6 +16,10 @@ add_langulus_app(LangulusModASCIIDemo
 					LangulusModInputSDL
 )
 
+set_property(TARGET LangulusModASCIIDemo APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/castle.obj"
+)
+
 # Make the data dir                                                     
 add_custom_command(
     TARGET LangulusModASCIIDemo POST_BUILD

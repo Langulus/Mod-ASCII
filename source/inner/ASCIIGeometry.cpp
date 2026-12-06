@@ -20,7 +20,7 @@ ASCIIGeometry::ASCIIGeometry(ASCIIRenderer const* producer, Neat const& descript
    Range4 dataRange;
 
    // Scan the descriptor                                               
-   descriptor.ForEachDeep([&](Things::Mesh const& mesh) {
+   auto cacheMesh = [&](Things::Mesh const& mesh) {
       if (mesh.MadeOfTriangles()) {
          // Cache a triangle list                                       
          mesh.ForEachVertex(
@@ -61,8 +61,14 @@ ASCIIGeometry::ASCIIGeometry(ASCIIRenderer const* producer, Neat const& descript
                      LglsError("Unsupported sampler type");
                }
 
-               if (c)
-                  output.mCol = c.As<RGBA/*, false*/>(); //TODO what was false about? Check AsCast in old code
+               if (c) {
+                  if (c.IsSame<Vec3>()) {
+                     const auto& rgb = *c.GetRawAs<Vec3>();
+                     output.mCol = RGBA {rgb[0], rgb[1], rgb[2]};
+                  }
+                  else
+                     output.mCol = c.As<RGBA/*, false*/>(); //TODO what was false about? Check AsCast in old code
+               }
 
                // Cache the vertex                                      
                mVertices << output;
@@ -74,7 +80,15 @@ ASCIIGeometry::ASCIIGeometry(ASCIIRenderer const* producer, Neat const& descript
          mView.mTextureMapping = Math::MapMode::Custom;
       }
       else TODO();
+   };
+   descriptor.ForEachData([&](Many const& bucket) {
+      bucket.ForEach([&](Many const& inner) {
+         if (inner.CastsTo<Things::Mesh>())
+            for (size_t i = 0; i < inner.GetCount(); ++i)
+               cacheMesh(inner.AsAt<Things::Mesh>(i));
+      });
    });
+   LglsAssert(mView.mTopology, "No mesh provided for ASCII geometry");
 
    Logger::Verbose(this, ": Range is ", dataRange);
 }

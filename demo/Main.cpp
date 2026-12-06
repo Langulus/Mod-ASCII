@@ -51,12 +51,12 @@ int main(int, char**) {
    player->CreateParts<Things::Camera, Things::InputListener>();
    player->CreatePart<Things::Instance>(Tags::Place {0, 20, 20});
    player->Run("? create Anticipator(MouseMove,          {thing? move (Yaw(?.x * 0.05), Pitch(?.y * 0.05))})");
-   player->Run("? create Anticipator(Keys::W,            {thing? move (Axes::Forward  * 4, relative)})");
-   player->Run("? create Anticipator(Keys::S,            {thing? move (Axes::Backward * 4, relative)})");
-   player->Run("? create Anticipator(Keys::A,            {thing? move (Axes::Left     * 4, relative)})");
-   player->Run("? create Anticipator(Keys::D,            {thing? move (Axes::Right    * 4, relative)})");
-   player->Run("? create Anticipator(Keys::Space,        {thing? move (Axes::Up       * 4, relative)})");
-   player->Run("? create Anticipator(Keys::LeftControl,  {thing? move (Axes::Down     * 4, relative)})");
+   player->Run("? create Anticipator(Keys::W,            {thing? move (Cardinal::Forward  * 4, relative)})");
+   player->Run("? create Anticipator(Keys::S,            {thing? move (Cardinal::Backward * 4, relative)})");
+   player->Run("? create Anticipator(Keys::A,            {thing? move (Cardinal::Left     * 4, relative)})");
+   player->Run("? create Anticipator(Keys::D,            {thing? move (Cardinal::Right    * 4, relative)})");
+   player->Run("? create Anticipator(Keys::Space,        {thing? move (Cardinal::Up       * 4, relative)})");
+   player->Run("? create Anticipator(Keys::LeftControl,  {thing? move (Cardinal::Down     * 4, relative)})");
 
    // Create a castle                                                   
    auto castle = root.CreateChild("Castle");

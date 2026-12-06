@@ -14,3 +14,20 @@ add_langulus_test(LangulusModASCIITest
                   LangulusModAssetsGeometry
                   LangulusModPhysics
 )
+
+set_property(TARGET LangulusModASCIITest APPEND PROPERTY LINK_DEPENDS
+   "$<TARGET_PROPERTY:LangulusModAssetsGeometry,SOURCE_DIR>/test/data/separate-indices.obj"
+   "${CMAKE_CURRENT_SOURCE_DIR}/../demo/data/castle.obj"
+)
+
+add_custom_command(
+   TARGET LangulusModASCIITest POST_BUILD
+   COMMAND ${CMAKE_COMMAND} -E make_directory
+      "$<TARGET_FILE_DIR:LangulusModASCIITest>/data/assets/meshes"
+   COMMAND ${CMAKE_COMMAND} -E copy
+      "$<TARGET_PROPERTY:LangulusModAssetsGeometry,SOURCE_DIR>/test/data/separate-indices.obj"
+      "$<TARGET_FILE_DIR:LangulusModASCIITest>/data/assets/meshes/separate-indices.obj"
+   COMMAND ${CMAKE_COMMAND} -E copy
+      "${CMAKE_CURRENT_SOURCE_DIR}/../demo/data/castle.obj"
+      "$<TARGET_FILE_DIR:LangulusModASCIITest>/data/assets/meshes/castle.obj"
+)

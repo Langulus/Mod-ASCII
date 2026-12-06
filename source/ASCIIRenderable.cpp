@@ -49,8 +49,9 @@ auto ASCIIRenderable::GetGeometry(LOD const& lod) const -> ASCIIGeometry const* 
    const auto i = lod.GetAbsoluteIndex();
    if (not mLOD[i].mGeometry and mGeometryContent) {
       // Cache geometry to a more cache-friendly format                 
+      const auto content = mGeometryContent->GetLOD(lod);
       Verbs::Create creator {
-         Recipe::For<ASCIIGeometry>(mGeometryContent->GetLOD(lod).Get())
+         Recipe::For<ASCIIGeometry>(*content)
       };
       GetRenderer()->Create(creator);
       mLOD[i].mGeometry = creator->template As<ASCIIGeometry*>();
@@ -67,8 +68,9 @@ auto ASCIIRenderable::GetTexture(LOD const& lod) const -> ASCIITexture const* {
    const auto i = lod.GetAbsoluteIndex();
    if (not mLOD[i].mTexture and mTextureContent) {
       // Cache texture to a more cache-friendly format                  
+      const auto content = mTextureContent->GetLOD(lod);
       Verbs::Create creator {
-         Recipe::For<ASCIITexture>(mTextureContent->GetLOD(lod).Get())
+         Recipe::For<ASCIITexture>(*content)
       };
       GetRenderer()->Create(creator);
       mLOD[i].mTexture = creator->template As<ASCIITexture*>();
