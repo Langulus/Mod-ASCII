@@ -7,6 +7,7 @@
 ///                                                                           
 #include <Langulus/Time.hpp>
 #include <Langulus/CppAPI/Platform.hpp>
+#include <Langulus/Math/Tags.hpp>
 #include <Langulus/CppAPI/Graphics.hpp>
 #include <Langulus/CppAPI/Physical.hpp>
 #include <Langulus/CppAPI/Mesh.hpp>

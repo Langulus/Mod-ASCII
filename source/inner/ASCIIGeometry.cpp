@@ -5,6 +5,8 @@
 ///                                                                           
 /// SPDX-License-Identifier: GPL-3.0-or-later                                 
 ///                                                                           
+#include <Langulus/Code.hpp>
+#include <Langulus/Math/Tags.hpp>
 #include "../ASCII.hpp"
 #include <Langulus/Math/Normal.hpp>
 #include <Langulus/Math/Sampler.hpp>
