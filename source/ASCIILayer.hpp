@@ -151,4 +151,5 @@ private:
 
    void RenderBatched(RenderConfig const&) const;
    void RenderHierarchical(RenderConfig const&) const;
+   void AddEdgeGlyphs(float clearDepth, ASCIICamera const&) const;
 };

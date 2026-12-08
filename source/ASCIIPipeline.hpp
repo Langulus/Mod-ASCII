@@ -131,7 +131,7 @@ public:
    void Clear(RGBAf const&, float);
    void Resize(int x, int y);
    void Render(ASCIILayer const*, Mat4 const&, PipeSubscriber const&, const TMany<LightSubscriber>&) const;
-   void Assemble(ASCIILayer const*) const;
+   void Assemble(ASCIILayer const*, float clearDepth) const;
 
 private:
    struct PipelineState {

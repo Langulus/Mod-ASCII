@@ -6,6 +6,7 @@
 /// SPDX-License-Identifier: GPL-3.0-or-later                                 
 ///                                                                           
 #include "ASCII.hpp"
+#include "inner/ASCIIEdges.hpp"
 #include <Langulus/CppAPI/Platform.hpp>
 #include <Langulus/CppAPI/Physical.hpp>
 #include <Langulus/Profiler.hpp>
@@ -356,9 +357,10 @@ void ASCIILayer::RenderBatched(RenderConfig const& cfg) const {
                pipeline.GetKey()->Render(this, projectedView, instance, level.GetVal().mLights);
 
             // Assemble after everything has been drawn                 
-            pipeline.GetKey()->Assemble(this);
+            pipeline.GetKey()->Assemble(this, cfg.mClearDepth);
          }
 
+         AddEdgeGlyphs(cfg.mClearDepth, *camera.GetKey());
          // Clear global depth after rendering each level               
          mDepth.Fill(cfg.mClearDepth);
       }
@@ -381,11 +383,47 @@ void ASCIILayer::RenderHierarchical(RenderConfig const& cfg) const {
             instance.GetKey()->Render(this, projectedView, instance.GetVal(), level.GetVal().mLights);
 
             // Assemble after each draw in order to keep hierarchy      
-            instance.GetKey()->Assemble(this);
+            instance.GetKey()->Assemble(this, cfg.mClearDepth);
          }
 
          // Clear depth after rendering each level                      
          mDepth.Fill(cfg.mClearDepth);
+      }
+   }
+}
+
+void ASCIILayer::AddEdgeGlyphs(float clearDepth, ASCIICamera const& camera) const {
+   const auto width = static_cast<int>(mImage.GetView().mWidth);
+   const auto height = static_cast<int>(mImage.GetView().mHeight);
+   for (int y = 1; y + 1 < height; ++y) {
+      for (int x = 1; x + 1 < width; ++x) {
+         const auto center = mDepth.Get(x, y);
+         if (center == clearDepth)
+            continue;
+
+         const auto glyph = Langulus::ASCII::EdgeGlyph({
+            mDepth.Get(x-1, y-1), mDepth.Get(x, y-1), mDepth.Get(x+1, y-1),
+            mDepth.Get(x-1, y  ), center,             mDepth.Get(x+1, y  ),
+            mDepth.Get(x-1, y+1), mDepth.Get(x, y+1), mDepth.Get(x+1, y+1)
+         }, clearDepth, [&](int index) -> RGBAf const& {
+            return mImage.GetPixel(x + index % 3 - 1, y + index / 3 - 1).mBgColor;
+         }, [&](int dx, int dy) -> std::optional<float> {
+            const auto sx = x + dx, sy = y + dy;
+            if (sx < 0 or sx >= width or sy < 0 or sy >= height)
+               return {};
+            return mDepth.Get(sx, sy);
+         });
+         if (glyph == " ")
+            continue;
+
+         auto pixel = mImage.GetPixel(x, y);
+         pixel.mSymbol = glyph;
+         Real distance = 0;
+         if (camera.mPerspective) {
+            const auto view = camera.mProjectionInverted * Vec4 {0, 0, center, 1};
+            distance = Math::Abs(view.z / view.w);
+         }
+         pixel.mFgColor = Langulus::ASCII::EdgeForeground(pixel.mBgColor, distance);
       }
    }
 }
