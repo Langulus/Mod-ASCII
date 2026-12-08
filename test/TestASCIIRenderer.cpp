@@ -17,12 +17,18 @@
 #include <Langulus/Testing.hpp>
 #include <Langulus/Allocator.hpp>
 #include <Langulus/Primitives/TBox.hpp>
+#include <Langulus/Logger/HTML.hpp>
 
 using namespace Langulus;
 using Things::Thing;
 
 
 SCENARIO("Renderer creation inside a window") {
+   // Suppress any logging messages, so that we don't interfere with    
+   // the ASCII renderer in the console. Instead, redirect all logging  
+   // to an external HTML file.                                         
+   Logger::ToHTML logFile {"ascii-test1.htm"};
+   Logger::AttachRedirector(&logFile);
    static MemoryState memoryState;
 
    GIVEN("Init and shutdown cycles") {
@@ -70,9 +76,15 @@ SCENARIO("Renderer creation inside a window") {
 
    REQUIRE(memoryState.Assert());
    REQUIRE_FALSE(Allocator::CollectGarbage());
+   Logger::DettachRedirector(&logFile);
 }
 
 SCENARIO("Drawing an empty window") {
+   // Suppress any logging messages, so that we don't interfere with    
+   // the ASCII renderer in the console. Instead, redirect all logging  
+   // to an external HTML file.                                         
+   Logger::ToHTML logFile {"ascii-test2.htm"};
+   Logger::AttachRedirector(&logFile);
    static MemoryState memoryState;
 
    GIVEN("A window with a renderer") {
@@ -117,9 +129,15 @@ SCENARIO("Drawing an empty window") {
 
    REQUIRE(memoryState.Assert());
    REQUIRE_FALSE(Allocator::CollectGarbage());
+   Logger::DettachRedirector(&logFile);
 }
 
 SCENARIO("Drawing solid polygons") {
+   // Suppress any logging messages, so that we don't interfere with    
+   // the ASCII renderer in the console. Instead, redirect all logging  
+   // to an external HTML file.                                         
+   Logger::ToHTML logFile {"ascii-test3.htm"};
+   Logger::AttachRedirector(&logFile);
    static MemoryState memoryState;
 
    GIVEN("A window with a renderer") {
@@ -136,10 +154,14 @@ SCENARIO("Drawing solid polygons") {
       auto rect = root.CreateChild(Tags::Size {10, 5}, "Rectangles");
       rect->CreatePart<Things::Renderable>();
       rect->CreatePart<Things::Mesh>(Math::Box2 {});
-      rect->CreatePart<Things::Instance>(Tags::Place(10, 10), Colors::Black);
-      rect->CreatePart<Things::Instance>(Tags::Place(50, 10), Colors::Green);
-      rect->CreatePart<Things::Instance>(Tags::Place(10, 30), Colors::Blue);
-      rect->CreatePart<Things::Instance>(Tags::Place(50, 30), Colors::White);
+      REQUIRE(rect->CreatePart<Things::Instance>(Tags::Place(10, 10), Colors::Black)
+         .As<Things::Instance>().GetColor() == Colors::Black);
+      REQUIRE(rect->CreatePart<Things::Instance>(Tags::Place(50, 10), Colors::Green)
+         .As<Things::Instance>().GetColor() == Colors::Green);
+      REQUIRE(rect->CreatePart<Things::Instance>(Tags::Place(10, 30), Colors::Blue)
+         .As<Things::Instance>().GetColor() == Colors::Blue);
+      REQUIRE(rect->CreatePart<Things::Instance>(Tags::Place(50, 30), Colors::White)
+         .As<Things::Instance>().GetColor() == Colors::White);
       root.DumpHierarchy();
 
       WHEN("Update cycles") {
@@ -169,7 +191,7 @@ SCENARIO("Drawing solid polygons") {
             REQUIRE(background.GetCount() == image.GetView().GetPixelCount());
             bool drawn = false;
             for (const auto& pixel : background)
-               drawn |= pixel != Math::RGBAf {Colors::Red};
+               drawn |= not (pixel == Math::RGBAf {Colors::Red});
             REQUIRE(drawn);
 
             root.DumpHierarchy();
@@ -182,9 +204,15 @@ SCENARIO("Drawing solid polygons") {
 
    REQUIRE(memoryState.Assert());
    REQUIRE_FALSE(Allocator::CollectGarbage());
+   Logger::DettachRedirector(&logFile);
 }
 
 SCENARIO("Drawing an OBJ mesh") {
+   // Suppress any logging messages, so that we don't interfere with    
+   // the ASCII renderer in the console. Instead, redirect all logging  
+   // to an external HTML file.                                         
+   Logger::ToHTML logFile {"ascii-test4.htm"};
+   Logger::AttachRedirector(&logFile);
    static MemoryState memoryState;
    {
       auto root = Thing::Root<false>(
@@ -212,14 +240,21 @@ SCENARIO("Drawing an OBJ mesh") {
       REQUIRE(background.GetCount() == image.GetView().GetPixelCount());
       bool drawn = false;
       for (const auto& pixel : background)
-         drawn |= pixel != Math::RGBAf {Colors::Red};
+         drawn |= not (pixel == Math::RGBAf {Colors::Red});
       REQUIRE(drawn);
    }
+
    REQUIRE(memoryState.Assert());
    REQUIRE_FALSE(Allocator::CollectGarbage());
+   Logger::DettachRedirector(&logFile);
 }
 
 SCENARIO("Drawing the demo castle") {
+   // Suppress any logging messages, so that we don't interfere with    
+   // the ASCII renderer in the console. Instead, redirect all logging  
+   // to an external HTML file.                                         
+   Logger::ToHTML logFile {"ascii-test5.htm"};
+   Logger::AttachRedirector(&logFile);
    static MemoryState memoryState;
    {
       auto root = Thing::Root<false>(
@@ -244,9 +279,11 @@ SCENARIO("Drawing the demo castle") {
       REQUIRE(background.GetCount() == image.GetView().GetPixelCount());
       bool drawn = false;
       for (const auto& pixel : background)
-         drawn |= pixel != Math::RGBAf {Colors::Red};
+         drawn |= not (pixel == Math::RGBAf {Colors::Red});
       REQUIRE(drawn);
    }
+
    REQUIRE(memoryState.Assert());
    REQUIRE_FALSE(Allocator::CollectGarbage());
+   Logger::DettachRedirector(&logFile);
 }
