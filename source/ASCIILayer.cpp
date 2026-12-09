@@ -30,6 +30,7 @@ ASCIILayer::ASCIILayer(ASCIIRenderer const* producer, Neat const& descriptor)
 void ASCIILayer::Teardown() {
    mImage.Reset();
    mDepth.Reset();
+   mShadowmaps.clear();
    mHierarchicalSequence.Reset();
    mBatchSequence.Reset();
    mLights.Teardown();
@@ -107,6 +108,13 @@ void ASCIILayer::CompileLevelHierarchical(ASCIICamera const& cam, Level level) {
    // Nest-iterate all children of the layer owner                      
    for (auto const& owner : GetOwners())
       CompileThing(owner, lod, cam);
+
+   for (auto const& light : mLights) {
+      if (not light.mInstances)
+         CompileLight(&light, nullptr, lod, cam);
+      else for (auto instance : light.mInstances)
+         CompileLight(&light, instance, lod, cam);
+   }
 }
 
 /// Compile a single level's instances batched style                          
@@ -124,8 +132,7 @@ void ASCIILayer::CompileLevelBatched(ASCIICamera const& cam, Level level) {
          CompileInstance(&renderable, instance, lod, cam);
    }
 
-   // Iterate all lights. Lights will be added only if there are        
-   // renderables for the given camera                                  
+   // Compile lights only after the renderables have created the level.
    for (auto const& light : mLights) {
       if (not light.mInstances)
          CompileLight(&light, nullptr, lod, cam);
@@ -151,20 +158,6 @@ void ASCIILayer::CompileThing(Thing const* thing, LOD& lod, ASCIICamera const& c
          CompileInstance(renderable, nullptr, lod, cam);
       else for (auto instance : renderable->mInstances)
          CompileInstance(renderable, instance, lod, cam);
-   }
-
-   // Iterate all lights of the entity, which are part of this          
-   // layer - disregard all others layers. Lights will be added only    
-   // if there are renderables for the given camera                     
-   const auto lights = thing->GatherParts<ASCIILight, Seek::Here>();
-   for (auto light : lights) {
-      if (not mLights.Owns(light))
-         continue;
-
-      if (not light->mInstances)
-         CompileLight(light, nullptr, lod, cam);
-      else for (auto instance : light->mInstances)
-         CompileLight(light, instance, lod, cam);
    }
 
    // Nest to children                                                  
@@ -261,10 +254,7 @@ void ASCIILayer::CompileInstance(
 }
 
 /// Compile a single light instance                                           
-///   @attention lights aren't added to scenes that do not have renderables,  
-///      and compiling them relies on the precompiled renderables to hint at  
-///      what depth range is relevant in the scene, so that the shadowmaps    
-///      are packed as tightly as possible                                    
+///   @attention lights aren't added to levels that do not have renderables
 ///   @param light the light to compile                                       
 ///   @param instance the instance to compile                                 
 ///   @param lod the lod state to use                                         
@@ -274,19 +264,8 @@ void ASCIILayer::CompileLight(
    Things::Instance const* instance,
    LOD& lod, ASCIICamera const& cam
 ) {
-   if (not instance) {
-      // No instances, so culling based only on default level           
-      if (lod.mLevel != Level::Default)
-         return;
-      lod.Transform();
-   }
-   else {
-      // Instance available, so do frustum culling                      
-      //TODO lights need a bit more complicated culling
-      //if (instance->Cull(lod))
-      //   return;
-      lod.Transform(instance->GetModelTransform(lod));
-   }
+   if (not instance and lod.mLevel != Level::Default)
+      return;
 
    auto push_in = [&](auto& sequence) {
       auto cachedCam = sequence.Find(&cam);
@@ -298,17 +277,18 @@ void ASCIILayer::CompileLight(
          return;
 
       const Mat4 MV = instance
-         ? instance->GetViewTransform(cachedLvl.GetKey())
+         ? instance->GetViewTransform(lod.mLevel)
          : Mat4 {};
+      const RGBAf tint = instance ? RGBAf {instance->GetColor()} : RGBAf {Colors::White};
 
       cachedLvl.GetVal().mLights << LightSubscriber {
-         instance ? light->GetColor() * instance->GetColor()
-                  : light->GetColor(),
-         instance ? light->GetProjection(cachedLvl.GetVal().mDepthRange) * MV.Invert()
-                  : light->GetProjection(cachedLvl.GetVal().mDepthRange),
+         RGBAf {light->GetColor()} * tint * light->mPointIntensity,
          MV.GetPosition(),
-         MV.GetView().Normalize(),
-         light->mType
+         Vec3 {MV.GetColumn<2>().xyz()}.Normalize(),
+         light->mType,
+         light->mPointRange * (instance and light->mType == Things::Light::Point
+            ? Math::Pow(Level::Unit, instance->GetLevel() - lod.mLevel) : 1_real),
+         light->mCastShadows
       };
    };
 
@@ -319,9 +299,126 @@ void ASCIILayer::CompileLight(
       push_in(mBatchSequence);
 }
 
+void ASCIILayer::BuildShadowmaps(ASCIICamera const& camera, Level level,
+   TMany<LightSubscriber>& lights
+) {
+   LglsProfile();
+   using Langulus::ASCIIRaster::ShadowMap;
+   size_t faces = 0;
+   for (auto& light : lights) {
+      light.firstShadow = LightSubscriber::NoShadow;
+      if (light.castsShadows) {
+         if (light.type == Things::Light::Directional)
+            ++faces;
+         else if (light.type == Things::Light::Point)
+            faces += 6;
+      }
+   }
+   if (not faces)
+      return;
+
+   struct Caster {
+      ASCIIGeometry const* mesh;
+      Mat4 model;
+   };
+   std::vector<Caster> casters;
+   LOD lod {level, camera.GetViewTransform(level), camera.mProjection};
+   const auto addCaster = [&](ASCIIRenderable const& renderable, Things::Instance const* instance) {
+      // Don't use camera-frustum culling: an off-screen object can cast a visible shadow.
+      if (instance) {
+         if (level >= instance->GetLevel() + 1)
+            return;
+         lod.Transform(instance->GetModelTransform(level));
+      }
+      else {
+         if (level != Level::Default)
+            return;
+         lod.Transform();
+      }
+      if (const auto* mesh = renderable.GetGeometry(lod); mesh and mesh->MadeOfTriangles()
+      and mesh->GetVertices().GetCount() >= 3)
+         casters.push_back({mesh, lod.mModel});
+   };
+   for (auto const& renderable : mRenderables) {
+      if (not renderable.mInstances)
+         addCaster(renderable, nullptr);
+      else for (const auto* instance : renderable.mInstances)
+         addCaster(renderable, instance);
+   }
+   if (casters.empty())
+      return;
+
+   if (mShadowmaps.size() < faces)
+      mShadowmaps.resize(faces);
+   size_t index = 0;
+   const auto drawMap = [&](Mat4 const& projection, int size) {
+      auto& map = mShadowmaps[index++];
+      map.Clear(size, projection);
+      for (const auto& caster : casters)
+         ASCIIPipeline::RenderShadow(map, *caster.mesh, caster.model);
+   };
+
+   for (auto& light : lights) {
+      if (not light.castsShadows)
+         continue;
+      if (light.type == Things::Light::Directional) {
+         light.firstShadow = index;
+         const auto projection = Langulus::ASCIIRaster::DirectionalShadowProjection(light.direction, [&](auto&& corner) {
+            for (const auto& caster : casters) {
+               const auto& bounds = caster.mesh->GetBounds();
+               for (unsigned i = 0; i < 8; ++i)
+                  corner(caster.model * Vec4 {
+                     i & 1 ? bounds.mMax.x : bounds.mMin.x,
+                     i & 2 ? bounds.mMax.y : bounds.mMin.y,
+                     i & 4 ? bounds.mMax.z : bounds.mMin.z, 1
+                  });
+            }
+         });
+         drawMap(projection, ShadowMap::DirectionalSize);
+      }
+      else if (light.type == Things::Light::Point and light.range > 0) {
+         light.firstShadow = index;
+         for (size_t face = 0; face < 6; ++face)
+            drawMap(Langulus::ASCIIRaster::ShadowCubeProjection(light.position, light.range, face), ShadowMap::PointFaceSize);
+      }
+   }
+}
+
+auto ASCIILayer::Illuminate(TMany<LightSubscriber> const& lights,
+   Vec4 const& world, Vec3 const& normal
+) const -> RGBAf {
+   RGBAf lit {0.12f, 0.12f, 0.12f, 1};
+   for (const auto& light : lights) {
+      auto direction = light.direction;
+      Real attenuation = 1;
+      size_t face = 0;
+      if (light.type == Things::Light::Point) {
+         const Vec3 toLight = light.position - Vec3 {world.xyz()};
+         const auto distance = toLight.Length();
+         if (not (distance > 0 and distance < light.range))
+            continue;
+         direction = toLight / distance;
+         const auto fraction = distance / light.range;
+         const auto falloff = 1 - fraction * fraction;
+         attenuation = falloff * falloff;
+         face = Langulus::ASCIIRaster::ShadowCubeFace(-direction);
+      }
+      else if (light.type == Things::Light::Domain)
+         continue;
+
+      const auto diffuse = normal.Dot(direction);
+      if (diffuse <= 0)
+         continue;
+      if (light.firstShadow != LightSubscriber::NoShadow)
+         attenuation *= mShadowmaps[light.firstShadow + face].Visibility(world);
+      lit += light.color * (diffuse * attenuation);
+   }
+   return {std::min<float>(lit.r, 1), std::min<float>(lit.g, 1), std::min<float>(lit.b, 1), 1.0f};
+}
+
 /// Render the layer to a specific command buffer and framebuffer             
 ///   @param config where to render to                                        
-void ASCIILayer::Render(RenderConfig const& config) const {
+void ASCIILayer::Render(RenderConfig const& config) {
    LglsProfile();
    const int sizex = static_cast<int>(GetWindow()->GetSize().x);
    const int sizey = static_cast<int>(GetWindow()->GetSize().y);
@@ -341,20 +438,23 @@ void ASCIILayer::Render(RenderConfig const& config) const {
 /// Render all instanced renderables in the order with least overhead         
 /// This is used only for Batched style layers                                
 ///   @param cfg render configuration                                         
-void ASCIILayer::RenderBatched(RenderConfig const& cfg) const {
+void ASCIILayer::RenderBatched(RenderConfig const& cfg) {
    // Rendering from each custom camera's point of view                 
-   for (const auto& camera : mBatchSequence) {
+   for (auto& camera : mBatchSequence) {
       // Draw all relevant levels from the camera's POV                 
-      for (const auto& level : camera.GetVal()) {
+      for (auto& level : camera.GetVal()) {
+         const auto sceneLevel = -level.GetKey();
+         auto& lights = mBatchSequence.Find(camera.GetKey()).GetVal().Find(level.GetKey()).GetVal().mLights;
+         BuildShadowmaps(*camera.GetKey(), sceneLevel, lights);
          const auto projectedView = camera.GetKey()->mProjection
-            * camera.GetKey()->GetViewTransform(level.GetKey()).Invert();
+            * camera.GetKey()->GetViewTransform(sceneLevel).Invert();
 
          // Involve all relevant pipelines for that level               
          for (const auto& pipeline : level.GetVal().mPipelines) {
             // Draw all renderables that use that pipeline in their     
             // current LOD state, from that particular level & POV      
             for (auto const& instance : pipeline.GetVal())
-               pipeline.GetKey()->Render(this, projectedView, instance, level.GetVal().mLights);
+               pipeline.GetKey()->Render(this, projectedView, instance, lights);
 
             // Assemble after everything has been drawn                 
             pipeline.GetKey()->Assemble(this, cfg.mClearDepth);
@@ -370,17 +470,20 @@ void ASCIILayer::RenderBatched(RenderConfig const& cfg) const {
 /// Render all instanced renderables in the order they appear in the scene    
 /// This is used only for Hierarchical style layers                           
 ///   @param cfg render configuration                                         
-void ASCIILayer::RenderHierarchical(RenderConfig const& cfg) const {
+void ASCIILayer::RenderHierarchical(RenderConfig const& cfg) {
    // Rendering from each custom camera's point of view                 
-   for (const auto& camera : mHierarchicalSequence) {
+   for (auto& camera : mHierarchicalSequence) {
       // Draw all relevant levels from the camera's POV                 
-      for (const auto& level : camera.GetVal()) {
+      for (auto& level : camera.GetVal()) {
+         const auto sceneLevel = -level.GetKey();
+         auto& lights = mHierarchicalSequence.Find(camera.GetKey()).GetVal().Find(level.GetKey()).GetVal().mLights;
+         BuildShadowmaps(*camera.GetKey(), sceneLevel, lights);
          const auto projectedView = camera.GetKey()->mProjection
-            * camera.GetKey()->GetViewTransform(level.GetKey()).Invert();
+            * camera.GetKey()->GetViewTransform(sceneLevel).Invert();
 
          // Render all relevant pipe-renderable pairs for that level    
          for (auto const& instance : level.GetVal().mPipelines) {
-            instance.GetKey()->Render(this, projectedView, instance.GetVal(), level.GetVal().mLights);
+            instance.GetKey()->Render(this, projectedView, instance.GetVal(), lights);
 
             // Assemble after each draw in order to keep hierarchy      
             instance.GetKey()->Assemble(this, cfg.mClearDepth);

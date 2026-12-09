@@ -6,7 +6,9 @@
 /// SPDX-License-Identifier: GPL-3.0-or-later                                 
 ///                                                                           
 #include "ASCII.hpp"
+#include <Langulus/Math/Tags.hpp>
 #include <Langulus/Things/Hierarchy-Gather.inl>
+#include <Langulus/Things/Hierarchy-Seek.inl>
 
 
 /// Descriptor constructor                                                    
@@ -17,6 +19,15 @@ ASCIILight::ASCIILight(ASCIILayer const* producer, Neat const& descriptor)
    , ProducedFrom {producer, descriptor} {
    VERBOSE_ASCII("Initializing...");
    Couple(descriptor);
+   descriptor.ExtractData(mType);
+   descriptor.ExtractData(mCastShadows);
+   SeekValueAux<Seek::Here>(descriptor, mColor);
+   if (mType == Point) {
+      SeekValueAux<Tags::Size, Seek::Here>(descriptor, mPointRange);
+      descriptor.ExtractData(mPointIntensity);
+      LglsAssert(std::isfinite(mPointRange) and mPointRange > 0, "Invalid ASCII point light range");
+      LglsAssert(std::isfinite(mPointIntensity) and mPointIntensity >= 0, "Invalid ASCII point light intensity");
+   }
    VERBOSE_ASCII("Initialized");
 }
 
@@ -29,26 +40,6 @@ void ASCIILight::Teardown() {
 ///   @return the color                                                       
 auto ASCIILight::GetColor() const -> RGBA {
    return *mColor;
-}
-
-/// The projection associated with the light. Depends on the type of light:   
-///   - directional lights use an orthographic projection                     
-///   - spot lights use a perspective projection with custom FOV              
-///   - point lights use a 90 degree FOV projection that is applied to each   
-///     side of a shadow cubemap                                              
-///   - domain lights aren't projected - they're drawn into a volume          
-///   @return the projection matrix                                           
-auto ASCIILight::GetProjection(Range1 depth) const -> Mat4 {
-   switch (mType) {
-   case Type::Directional:
-      return Matrix::Orthographic<Real>(mShadowmapSize.x, mShadowmapSize.y, depth.mMin, depth.mMax);
-   case Type::Point:
-      return Matrix::PerspectiveFOV<Real>(90_deg, 1, depth.mMin, depth.mMax);
-   case Type::Spot:
-      return Matrix::PerspectiveFOV<Real>(mSpotlightSize, 1, depth.mMin, depth.mMax);
-   case Type::Domain:
-      return {};
-   }
 }
 
 /// Called on environment change                                              

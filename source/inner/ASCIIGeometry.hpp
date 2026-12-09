@@ -34,6 +34,7 @@ struct ASCIIGeometry : Things::Graphics, ProducedFrom<ASCIIRenderer> {
 private:
    // Mesh info                                                         
    MeshView mView;
+   Range3 mBounds;
 
    // The vertex buffer                                                 
    TMany<Vertex> mVertices;
@@ -47,4 +48,5 @@ public:
 
    auto MadeOfTriangles() const noexcept -> bool;
    auto GetVertices() const noexcept -> TMany<Vertex> const&;
+   auto GetBounds() const noexcept -> Range3 const& { return mBounds; }
 };

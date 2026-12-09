@@ -14,19 +14,57 @@
 #include <Langulus/CppAPI/Image.hpp>
 #include <Langulus/Verbs/Interpret.hpp>
 #include <Langulus/Verbs/Compare.hpp>
+#include <Langulus/Verbs/Move.hpp>
 #include <Langulus/Testing.hpp>
 #include <Langulus/Allocator.hpp>
 #include <Langulus/Primitives/TBox.hpp>
 #include <Langulus/Logger/HTML.hpp>
 #include "../source/inner/ASCIIEdges.hpp"
+#include "../source/inner/ASCIIShadows.hpp"
+#include <vector>
 
 using namespace Langulus;
 using Things::Thing;
 
+TEST_CASE("Shadow maps distinguish blocked receivers from lit surfaces") {
+   using namespace Langulus::ASCIIRaster;
+   ShadowMap map;
+   const auto projection = DirectionalShadowProjection(Math::Vec3 {0, 0, 1}, [](auto&& corner) {
+      corner(Math::Vec4 {-2, -2, -4, 1});
+      corner(Math::Vec4 {2, 2, 4, 1});
+   });
+   map.Clear(ShadowMap::DirectionalSize, projection);
+   map.Draw({projection * Math::Vec4 {-1, -1, 2, 1},
+      projection * Math::Vec4 {1, -1, 2, 1}, projection * Math::Vec4 {0, 1, 2, 1}});
+   CHECK(map.Visibility({0, 0, 0, 1}) == 0);
+   CHECK(map.Visibility({0, 0, 2, 1}) == 1);
+   CHECK(map.Visibility({0, 0, 3, 1}) == 1);
+   CHECK(map.Visibility({1.5f, 0, 0, 1}) == 1);
+
+   const Math::Vec3 origin {3, -2, 5};
+   const Math::Vec3 directions[] {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0},
+      {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+   for (size_t face = 0; face < std::size(directions); ++face) {
+      CAPTURE(face);
+      const auto direction = directions[face];
+      REQUIRE(ShadowCubeFace(direction) == face);
+      const auto cube = ShadowCubeProjection(origin, 8, face);
+      map.Clear(ShadowMap::PointFaceSize, cube);
+      const Math::Vec3 u = face < 2 ? Math::Vec3 {0, 0, 1} : Math::Vec3 {1, 0, 0};
+      const Math::Vec3 v = direction.Cross(u);
+      const Math::Vec3 center = origin + direction * 2;
+      map.Draw({cube * Math::Vec4 {center - u - v, 1},
+         cube * Math::Vec4 {center + u - v, 1}, cube * Math::Vec4 {center + v, 1}});
+      CHECK(map.Visibility({origin + direction * 4, 1}) == 0);
+      CHECK(map.Visibility({center, 1}) == 1);
+      CHECK(map.Visibility({origin + direction * 4 + u * 3, 1}) == 1);
+   }
+}
+
 static Token StencilGlyph(
    std::array<float, 9> const& depth, float clear, auto const& color
 ) {
-   return ASCII::EdgeGlyph(depth, clear, color, [&](int x, int y) -> std::optional<float> {
+   return Langulus::ASCII::EdgeGlyph(depth, clear, color, [&](int x, int y) -> std::optional<float> {
       if (std::abs(x) > 1 or std::abs(y) > 1)
          return {};
       return depth[(y + 1) * 3 + x + 1];
@@ -47,6 +85,8 @@ TEST_CASE("Edge glyphs supplement geometry without duplicating visible color bou
    CHECK(glyph({near, far, far, near, near, far, near, near, near}) == "╲");
    CHECK(glyph({far, far, near, far, near, near, near, near, near}) == "╱");
    CHECK(glyph({clear, clear, clear, clear, near, near, clear, near, near}) == "┌");
+   CHECK(glyph({clear, clear, clear, near, near, clear, near, near, clear}) == "┐");
+   CHECK(glyph({clear, near, near, clear, near, near, clear, clear, clear}) == "└");
    CHECK(glyph({near, near, far, near, near, far, far, far, far}) == "┘");
    CHECK(glyph({near, clear, clear, near, clear, clear, near, clear, clear}) == " ");
 
@@ -91,7 +131,9 @@ TEST_CASE("Edge glyphs connect ends, junctions and inside corners") {
 }
 
 TEST_CASE("Long depth edges place glyph strokes within the cell") {
-   const auto glyph = [](int x, int y, auto const& inside, bool highContrast = false) {
+   const auto glyph = [](int x, int y, auto const& inside, bool highContrast = false,
+      bool clipLeft = false
+   ) {
       constexpr float near = 0.995f, far = 0.996f;
       const auto sample = [&](int dx, int dy) {
          return inside(x + dx, y + dy) ? near : far;
@@ -99,10 +141,14 @@ TEST_CASE("Long depth edges place glyph strokes within the cell") {
       std::array<float, 9> depth;
       for (int i = 0; i < 9; ++i)
          depth[i] = sample(i % 3 - 1, i / 3 - 1);
-      return ASCII::EdgeGlyph(depth, 1.0f, [&](int index) {
+      return Langulus::ASCII::EdgeGlyph(depth, 1.0f, [&](int index) {
          const float gray = highContrast and depth[index] == far ? 0.1f : 0.4f;
          return Math::RGBAf {gray, gray, gray, 1};
-      }, [&](int dx, int dy) -> std::optional<float> { return sample(dx, dy); });
+      }, [&](int dx, int dy) -> std::optional<float> {
+         if (clipLeft and x + dx < 0)
+            return {};
+         return sample(dx, dy);
+      });
    };
 
    const auto gentle = [](int x, int y) { return y <= std::floor(x / 7.0f); };
@@ -122,6 +168,30 @@ TEST_CASE("Long depth edges place glyph strokes within the cell") {
    CHECK(glyph(0, 2, steep) == "⎹");
    CHECK(glyph(0, 0, [](int x, int y) { return y <= std::floor(0.6f * x); }) == "⟍");
    CHECK(glyph(0, 0, [](int x, int y) { return y <= std::floor(-0.6f * x); }) == "⟋");
+
+   const auto shallow = [](int x, int y) { return 20 * y <= 9 * x; };
+   const auto oblique = [](int x, int y) { return 5 * y <= 4 * x; };
+   const auto reflected = [](int x, int y) { return 5 * y <= -4 * x; };
+   for (int x = 0; x < 20; ++x) {
+      const auto scanline = glyph(x, 9 * x / 20, shallow);
+      CHECK_FALSE(scanline.empty());
+      CHECK(Token {"‾⎺⎻-⎼⎽_"}.find(scanline) != Token::npos);
+      CHECK(glyph(x, 4 * x / 5, oblique) == "⟍");
+      CHECK(glyph(x, -(4 * x + 4) / 5, reflected) == "⟋");
+   }
+
+   // Just beyond a family cutoff, short traces only see the extra step at
+   // some staircase phases. A straight contour should not switch there.
+   const auto almostHalf = [](int x, int y) { return 101 * y <= -51 * x; };
+   const auto almostDiagonal = [](int x, int y) { return 101 * y <= 81 * x; };
+   const auto almostVertical = [](int x, int y) { return 101 * x <= 68 * y; };
+   for (int i = 0; i < 101; ++i) {
+      CAPTURE(i);
+      CHECK(glyph(i, -(51 * i + 100) / 101, almostHalf) == "⟋");
+      CHECK(glyph(i, 81 * i / 101, almostDiagonal) == "╲");
+      CHECK(glyph(68 * i / 101, i, almostVertical) == "╲");
+   }
+   CHECK(glyph(2, -2, almostHalf, false, true) == "⟋");
 }
 
 TEST_CASE("A silhouette draws one contour without mistaking it for a row of corners") {
@@ -132,7 +202,7 @@ TEST_CASE("A silhouette draws one contour without mistaking it for a row of corn
       std::array<float, 9> depth;
       for (int i = 0; i < 9; ++i)
          depth[i] = sample(i % 3 - 1, i / 3 - 1);
-      return ASCII::EdgeGlyph(depth, 1.0f, [](int) {
+      return Langulus::ASCII::EdgeGlyph(depth, 1.0f, [](int) {
          return Math::RGBAf {0.4f, 0.4f, 0.4f, 1.0f};
       }, [&](int dx, int dy) -> std::optional<float> { return sample(dx, dy); });
    };
@@ -161,15 +231,17 @@ TEST_CASE("A silhouette draws one contour without mistaking it for a row of corn
 
 TEST_CASE("Outline ink blends toward the surface at greater view depth") {
    const Math::RGBAf dark {0.2f, 0.3f, 0.4f, 1.0f};
-   const auto near = ASCII::EdgeForeground(dark, 5);
-   const auto far = ASCII::EdgeForeground(dark, 160);
+   const auto near = Langulus::ASCII::EdgeForeground(dark, 5);
+   const auto far = Langulus::ASCII::EdgeForeground(dark, 160);
+   const auto distant = Langulus::ASCII::EdgeForeground(dark, 400);
    CHECK(near.r - dark.r > 0.6f);
    CHECK(far.r > dark.r);
-   CHECK(far.r - dark.r < (near.r - dark.r) / 2);
+   CHECK(far.r - dark.r < (near.r - dark.r) * 0.05f);
+   CHECK(distant.r - dark.r < (far.r - dark.r) / 4);
 
    const Math::RGBAf light {0.8f, 0.7f, 0.6f, 1.0f};
-   CHECK(ASCII::EdgeForeground(light, 5).r < ASCII::EdgeForeground(light, 160).r);
-   CHECK(ASCII::EdgeForeground(light, 160).r < light.r);
+   CHECK(Langulus::ASCII::EdgeForeground(light, 5).r < Langulus::ASCII::EdgeForeground(light, 160).r);
+   CHECK(Langulus::ASCII::EdgeForeground(light, 160).r < light.r);
 }
 
 
@@ -447,6 +519,100 @@ SCENARIO("Drawing the demo castle") {
          ++edges;
       }
       REQUIRE(edges > 0);
+   }
+
+   REQUIRE(memoryState.Assert());
+   REQUIRE_FALSE(Allocator::CollectGarbage());
+   Logger::DettachRedirector(&logFile);
+}
+
+SCENARIO("Point and directional lights cast independent shadows in the same scene") {
+   Logger::ToHTML logFile {"ascii-test6.htm"};
+   Logger::AttachRedirector(&logFile);
+   static MemoryState memoryState;
+   {
+      auto root = Thing::Root<false>("FTXUI", "ASCII", "FileSystem", "AssetsGeometry", "Physics");
+      root.CreateParts<Things::Window, Things::Renderer, Things::Layer, Things::World>();
+      root.CreatePart<Things::Camera>();
+
+      auto geometry = root.CreateChild("Receiver and occluder");
+      geometry->CreatePart<Things::Renderable>();
+      geometry->CreatePart<Things::Mesh>("shadow-fixture.obj");
+
+      const auto render = [&] {
+         REQUIRE(root.Update(16ms));
+         Verbs::Interpret capture(MetaDataOf<Things::Image*>());
+         capture.In(&root).Run();
+         REQUIRE(capture.IsDone());
+         const auto pixels = capture->As<Things::Image>().GetDataList<Tags::Color>();
+         REQUIRE(pixels);
+         const auto& rgb = (*pixels)[1].As<TMany<Math::RGBAf>>();
+         return std::vector<Math::RGBAf>(rgb.GetRaw(), rgb.GetRaw() + rgb.GetCount());
+      };
+      auto lamp = root.CreateChild("Warm lamp");
+      auto pointPart = lamp->CreatePart<Things::Light>(Things::Light::Point, 1.75_real, Tags::Size {9_real},
+         Tags::Color {Math::RGBA {255, 148, 66, 255}});
+      REQUIRE(pointPart);
+      auto& point = pointPart.As<Things::Light>();
+      REQUIRE(point.mType == Things::Light::Point);
+      lamp->CreatePart<Things::Instance>(Tags::Place {-3, 0, -2});
+      const auto warm = render();
+
+      auto fill = root.CreateChild("Fill");
+      auto directionalPart = fill->CreatePart<Things::Light>(Things::Light::Directional,
+         Tags::Color {Math::RGBA {0, 0, 160, 255}});
+      REQUIRE(directionalPart);
+      auto& directional = directionalPart.As<Things::Light>();
+      auto fillInstance = fill->CreatePart<Things::Instance>();
+      REQUIRE(fillInstance);
+      const auto shadowed = render();
+      point.mCastShadows = false;
+      const auto noPointShadow = render();
+      point.mCastShadows = true;
+      directional.mCastShadows = false;
+      const auto noDirectionalShadow = render();
+
+      REQUIRE(warm.size() == shadowed.size());
+      REQUIRE(noPointShadow.size() == shadowed.size());
+      REQUIRE(noDirectionalShadow.size() == shadowed.size());
+      bool mixed = false;
+      float peakGreen = 0;
+      float pointOcclusion = 0, directionalOcclusion = 0;
+      for (size_t i = 0; i < shadowed.size(); ++i) {
+         const auto& a = warm[i];
+         const auto& b = shadowed[i];
+         peakGreen = std::max<float>(peakGreen, a.g);
+         mixed |= a.r > a.g + 0.05f and a.g > a.b + 0.05f and b.b > a.b + 0.05f;
+         pointOcclusion = std::max<float>(pointOcclusion, noPointShadow[i].g - b.g);
+         directionalOcclusion = std::max<float>(directionalOcclusion, noDirectionalShadow[i].b - b.b);
+      }
+      // Unit intensity cannot reach this channel value, even before falloff.
+      CHECK(peakGreen > 0.75f);
+      CHECK(mixed);
+      CHECK(pointOcclusion > 0.05f);
+      CHECK(directionalOcclusion > 0.05f);
+
+      auto& fillPose = fillInstance.As<Things::Instance>();
+      const auto relative = MetaTagOf<Tags::Relative>();
+      auto pitch = Verbs::Move {Math::Pitchd {45}, relative}.In(&fillPose);
+      REQUIRE(pitch.Run());
+      auto yaw = Verbs::Move {Math::Yawd {20}, relative}.In(&fillPose);
+      REQUIRE(yaw.Run());
+      const auto direction = fillPose.GetViewTransform().GetColumn<2>();
+      CHECK(direction[1] == doctest::Approx(0.70710678));
+
+      const auto tiltedNoShadow = render();
+      directional.mCastShadows = true;
+      const auto tilted = render();
+      REQUIRE(tilted.size() == shadowed.size());
+      REQUIRE(tiltedNoShadow.size() == shadowed.size());
+      bool shiftedShadow = false;
+      for (size_t i = 0; i < tilted.size(); ++i) {
+         if (noDirectionalShadow[i].b - shadowed[i].b < 0.01f
+         and tiltedNoShadow[i].b - tilted[i].b > 0.2f)
+            shiftedShadow = true;
+      }
+      CHECK(shiftedShadow);
    }
 
    REQUIRE(memoryState.Assert());

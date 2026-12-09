@@ -91,6 +91,7 @@ ASCIIGeometry::ASCIIGeometry(ASCIIRenderer const* producer, Neat const& descript
       });
    });
    LglsAssert(mView.mTopology, "No mesh provided for ASCII geometry");
+   mBounds = {Vec3 {dataRange.mMin.xyz()}, Vec3 {dataRange.mMax.xyz()}};
 
    Logger::Verbose(this, ": Range is ", dataRange);
 }

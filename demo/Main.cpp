@@ -50,7 +50,26 @@ static void RunDemo() {
    auto cameraPart = player->CreatePart<Things::Instance>(Tags::Place {0, 20, 20});
    LglsAssert(listenerPart and cameraPart, "Couldn't create ASCII demo camera controls");
    auto* camera = &cameraPart.As<Things::Instance>();
-   listenerPart.As<Things::InputListener>().SetEventHandler([camera](Things::EventQueue const& events) {
+   struct MovementKey {
+      RTTI::TMeta mKey;
+      Math::Vec3 mDirection;
+      bool mHeld = false;
+   };
+   MovementKey movementKeys[] {
+      {MetaTagOf<Keys::W>(),           Math::Vec3 {Axes::Forward<Real>}},
+      {MetaTagOf<Keys::S>(),           Math::Vec3 {Axes::Backward<Real>}},
+      {MetaTagOf<Keys::A>(),           Math::Vec3 {Axes::Left<Real>}},
+      {MetaTagOf<Keys::D>(),           Math::Vec3 {Axes::Right<Real>}},
+      {MetaTagOf<Keys::Space>(),       Math::Vec3 {Axes::Up<Real>}},
+      {MetaTagOf<Keys::LeftControl>(), Math::Vec3 {Axes::Down<Real>}}
+   };
+   listenerPart.As<Things::InputListener>().SetEventHandler([camera, &movementKeys](Things::EventQueue const& events) {
+      if (events.Find(Things::EventSignature {MetaTagOf<Events::WindowUnfocus>(), EventState::Point})) {
+         for (auto& key : movementKeys)
+            key.mHeld = false;
+         return;
+      }
+
       if (const auto mouse = events.Find(Things::EventSignature {MetaTagOf<Events::MouseMove>(), EventState::Point})) {
          const auto payload = mouse.GetVal().GetPayload();
          const auto& delta = payload.As<Math::Vec2f>();
@@ -58,16 +77,13 @@ static void RunDemo() {
          MoveInstance(camera, Math::Yaw {delta.x * radiansPerMouseUnit}, Math::Pitch {delta.y * radiansPerMouseUnit});
       }
 
-      const auto moveOnPress = [&](RTTI::TMeta key, Math::Vec4 const& direction) {
-         if (events.Find(Things::EventSignature {key, EventState::Begin}))
-            MoveInstance(camera, Math::Vec3 {direction} * 4, MetaTagOf<Tags::Relative>());
-      };
-      moveOnPress(MetaTagOf<Keys::W>(), Axes::Forward<Real>);
-      moveOnPress(MetaTagOf<Keys::S>(), Axes::Backward<Real>);
-      moveOnPress(MetaTagOf<Keys::A>(), Axes::Left<Real>);
-      moveOnPress(MetaTagOf<Keys::D>(), Axes::Right<Real>);
-      moveOnPress(MetaTagOf<Keys::Space>(), Axes::Up<Real>);
-      moveOnPress(MetaTagOf<Keys::LeftControl>(), Axes::Down<Real>);
+      for (auto& key : movementKeys) {
+         const auto begin = events.Find(Things::EventSignature {key.mKey, EventState::Begin});
+         const auto end = events.Find(Things::EventSignature {key.mKey, EventState::End});
+         if (begin or end)
+            key.mHeld = begin and (not end
+               or begin.GetVal().GetTimestamp() > end.GetVal().GetTimestamp());
+      }
    });
 
    // Create a castle                                                   
@@ -83,8 +99,15 @@ static void RunDemo() {
    LglsAssert(sunPart, "Couldn't create ASCII demo light instance");
    auto* sunInstance = &sunPart.As<Things::Instance>();
    const auto relative = MetaTagOf<Tags::Relative>();
-   // Start from a unit rotation instead of treating the light direction as a quaternion.
-   MoveInstance(sunInstance, Math::Yaw {Math::PI<Real> / 2}, Math::Pitch {-Math::PI<Real> / 4}, relative);
+   // Tilt toward the sun before setting its azimuth. Subsequent yaw keeps this elevation.
+   MoveInstance(sunInstance, Math::Pitchd {45}, relative);
+   MoveInstance(sunInstance, Math::Yawd {90}, relative);
+
+   auto lamp = root.CreateChild("Tower lamp");
+   lamp->CreatePart<Things::Light>(Things::Light::Point, 1.75_real, Tags::Size {20_real},
+      Tags::Color {Math::RGBA {255, 148, 66, 255}});
+   // One unit above the ground floor, below the tower's upper platform.
+   lamp->CreatePart<Things::Instance>(Tags::Place {-6.075_real, -2.65_real, -6.075_real});
 
    // Loop until quit                                                   
    Framerate<60> fps;
@@ -92,6 +115,17 @@ static void RunDemo() {
       const auto dt = fps.GetDeltaTime();
       if (not root.Update(dt))
          break;
+
+      Math::Vec3 direction;
+      for (auto const& key : movementKeys) {
+         if (key.mHeld)
+            direction += key.mDirection;
+      }
+      if (not (direction == Math::Vec3 {})) {
+         // Physics scales this movement by the next step's delta time.
+         constexpr Real moveSpeed = 4;
+         MoveInstance(camera, direction * moveSpeed, relative);
+      }
 
       MoveInstance(sunInstance, Math::Yaw {dt.Seconds() / Time {60s}.Seconds()}, relative);
       fps.Tick();

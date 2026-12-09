@@ -11,9 +11,9 @@
 
 namespace Langulus::ASCII {
    inline Math::RGBAf EdgeForeground(Math::RGBAf const& surface, Real distance) {
-      constexpr Real halfContrastDistance = 40;
-      const auto opacity = 0.12_real
-         + 0.88_real * halfContrastDistance / (halfContrastDistance + distance);
+      constexpr Real halfContrastDistance = 32;
+      const auto range = distance / halfContrastDistance;
+      const auto opacity = 1 / (1 + range * range);
       const auto luminance = 0.299f * surface.r + 0.587f * surface.g + 0.114f * surface.b;
       const float ink = luminance >= 0.5f ? 0.0f : 1.0f;
       const auto tint = [=](float channel) {
@@ -22,7 +22,12 @@ namespace Langulus::ASCII {
       return {tint(surface.r), tint(surface.g), tint(surface.b), 1.0f};
    }
 
-   inline std::string_view SlopedEdgeGlyph(
+   struct SlopedStroke {
+      std::string_view glyph;
+      int span = 0;
+   };
+
+   inline SlopedStroke SlopedEdgeGlyph(
       bool vertical, int outward, float split, auto const& depthAt
    ) {
       const auto sample = [&](int along, int across) {
@@ -48,12 +53,12 @@ namespace Langulus::ASCII {
          return {};
       };
 
-      // Follow the last foreground cell in each lane, then fit its staircase.
-      // Looking beyond 3x3 makes gentle slopes distinguishable from flat lines.
-      constexpr int radius = 4;
-      std::array<int, radius> left {}, right {};
+      constexpr int radius = 12;
+      constexpr int phaseRadius = 4;
+      constexpr int ambiguityRadius = 64;
+      std::array<int, ambiguityRadius> left, right;
       int leftHeight = 0, rightHeight = 0;
-      int sum = 0, moment = 0, squared = 0, span = 0;
+      int span = 0;
       bool rises = false, falls = false;
       for (int i = 1; i <= radius; ++i) {
          const auto a = advance(-i, leftHeight);
@@ -63,38 +68,108 @@ namespace Langulus::ASCII {
          rises |= *a < leftHeight or *b > rightHeight;
          falls |= *a > leftHeight or *b < rightHeight;
          if (rises and falls)
-            return {};
+            break;
          left[i - 1] = leftHeight = *a;
          right[i - 1] = rightHeight = *b;
-         sum += *a + *b;
-         moment += i * (*b - *a);
-         squared += 2 * i * i;
          span = i;
       }
-      if (span < 2 or moment == 0)
+
+      const auto height = [&](int along) {
+         return along < 0 ? left[-along - 1] : along > 0 ? right[along - 1] : 0;
+      };
+      const auto fit = [&](int before, int after) -> std::optional<float> {
+         const int count = before + after + 1;
+         int moment = 0, squared = 0, sum = 0, alongSum = 0;
+         for (int i = -before; i <= after; ++i) {
+            alongSum += i;
+            squared += i * i;
+            sum += height(i);
+            moment += i * height(i);
+         }
+         const float slope = static_cast<float>(count * moment - alongSum * sum)
+            / (count * squared - alongSum * alongSum);
+
+         if (count > 2 * phaseRadius + 1) {
+            // A repeating staircase can give a different least-squares angle
+            // at each phase. Prefer a simple slope if it explains every step.
+            for (int denominator = 1; denominator <= 8; ++denominator) {
+               const auto numerator = static_cast<int>(std::round(slope * denominator));
+               int lo = 0, hi = 0;
+               for (int i = -before; i <= after; ++i) {
+                  const auto residual = denominator * height(i) - i * numerator;
+                  lo = std::min(lo, residual);
+                  hi = std::max(hi, residual);
+               }
+               if (hi - lo < denominator)
+                  return static_cast<float>(numerator) / denominator;
+            }
+         }
+
+         const float phase = (sum - alongSum * slope) / count;
+         for (int i = -before; i <= after; ++i) {
+            if (std::abs(height(i) - (phase + i * slope)) > 0.65f)
+               return {};
+         }
+         return slope;
+      };
+      if (span < 2)
+         return {};
+      auto slope = fit(span, span);
+      const bool traced = slope.has_value();
+      if (not slope and span > phaseRadius) {
+         span = phaseRadius;
+         slope = fit(span, span);
+      }
+      if (not slope or *slope == 0)
          return {};
 
-      const float slope = static_cast<float>(moment) / squared;
-      const float phase = static_cast<float>(sum) / (2 * span + 1);
-      for (int i = 1; i <= span; ++i) {
-         if (std::abs(left[i - 1] - (phase - i * slope)) > 0.65f
-         or std::abs(right[i - 1] - (phase + i * slope)) > 0.65f)
-            return {};
+      constexpr float sideBarLimit = 2.0f / 3;
+      constexpr float scanlineLimit = 0.5f;
+      constexpr float intermediateLimit = 0.8f;
+      const auto steepness = std::abs(*slope);
+      // One staircase step over the sampled baseline can change the family.
+      // Look farther only near a cutoff, and keep tracing on the unclipped side.
+      const auto nearLimit = [=](float limit) {
+         return std::abs(steepness - limit) <= 1.0f / (2 * span);
+      };
+      if (traced and (vertical ? nearLimit(sideBarLimit)
+         : nearLimit(scanlineLimit) or nearLimit(intermediateLimit))) {
+         const auto extend = [&](int direction, auto& heights) {
+            int reach = span;
+            for (; reach < ambiguityRadius; ++reach) {
+               const auto previous = heights[reach - 1];
+               const auto next = advance(direction * (reach + 1), previous);
+               if (not next or (*next - previous) * direction * *slope < 0)
+                  break;
+               heights[reach] = *next;
+            }
+            return reach;
+         };
+         const int before = extend(-1, left);
+         const int after = extend(1, right);
+         if (before + after > 2 * span) {
+            if (const auto extended = fit(before, after); extended and *extended * *slope > 0)
+               slope = extended;
+         }
       }
 
-      const auto steepness = std::abs(slope);
-      const auto offset = outward * phase;
-      if (vertical and steepness < 0.67f)
-         return offset < -0.17f ? "⎸" : offset > 0.17f ? "⎹" : "|";
-      if (not vertical and steepness < 0.45f) {
+      const int phaseSpan = std::min(phaseRadius, span);
+      int phaseSum = 0;
+      for (int i = 0; i < phaseSpan; ++i)
+         phaseSum += left[i] + right[i];
+      const auto offset = static_cast<float>(outward * phaseSum) / (2 * phaseSpan + 1);
+      const auto fittedSteepness = std::abs(*slope);
+      if (vertical and fittedSteepness <= sideBarLimit)
+         return {offset < -0.17f ? "⎸" : offset > 0.17f ? "⎹" : "|", span};
+      if (not vertical and fittedSteepness <= scanlineLimit) {
          constexpr std::string_view scanlines[] {"‾", "⎺", "⎻", "-", "⎼", "⎽", "_"};
-         return scanlines[std::clamp(static_cast<int>(std::round(offset * 6)) + 3, 0, 6)];
+         return {scanlines[std::clamp(static_cast<int>(std::round(offset * 6)) + 3, 0, 6)], span};
       }
 
-      const bool rising = outward * slope < 0;
-      if (not vertical and steepness < 0.8f)
-         return rising ? "⟋" : "⟍";
-      return rising ? "╱" : "╲";
+      const bool rising = outward * *slope < 0;
+      if (not vertical and fittedSteepness <= intermediateLimit)
+         return {rising ? "⟋" : "⟍", span};
+      return {rising ? "╱" : "╲", span};
    }
 
    // Samples are in row-major order, with the glyph drawn at index 4.
@@ -251,18 +326,20 @@ namespace Langulus::ASCII {
       if (best and (not lowContrast(best->a) or not lowContrast(best->b)))
          return " ";
 
-      const bool preferVertical = best and best->a == 3;
-      for (const bool vertical : {preferVertical, not preferVertical}) {
+      SlopedStroke stroke;
+      for (const bool vertical : {false, true}) {
          const int before = vertical ? 3 : 1;
          const int after = vertical ? 5 : 7;
          const bool farBefore = (farther & (1u << before)) != 0;
          const bool farAfter = (farther & (1u << after)) != 0;
          if (farBefore != farAfter and lowContrast(before) and lowContrast(after)) {
-            const auto glyph = SlopedEdgeGlyph(vertical, farBefore ? -1 : 1, split, depthAt);
-            if (not glyph.empty())
-               return glyph;
+            const auto candidate = SlopedEdgeGlyph(vertical, farBefore ? -1 : 1, split, depthAt);
+            if (candidate.span > stroke.span)
+               stroke = candidate;
          }
       }
+      if (stroke.span)
+         return stroke.glyph;
       if (not best)
          return " ";
 

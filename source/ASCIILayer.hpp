@@ -20,21 +20,17 @@ struct RenderConfig {
 
 /// Each cached level contains something renderable. Each level contains      
 /// a set of relevant pipelines, and each of these pipelines draws a list of  
-/// precompiled renderables. Each level contains also a list of precompiled   
-/// lights and a depth range for drawing shadowmaps tightly.                  
+/// precompiled renderables and a list of precompiled lights.
 struct CachedLevelBatched {
    TMany<LightSubscriber> mLights;
-   Range1 mDepthRange = {0, 1000};
    TMapUnsorted<const ASCIIPipeline*, TMany<PipeSubscriber>> mPipelines;
 };
 
 /// Each cached level contains something renderable. Each level contains      
 /// a a list if pipe-renderable pairs that have to be drawn in the order they 
-/// appear. Each level contains also a list of precompiled lights and a depth 
-/// range for drawing shadowmaps tightly.                                     
+/// appear and a list of precompiled lights.
 struct CachedLevelHierarchical {
    TMany<LightSubscriber> mLights;
-   Range1 mDepthRange = {0, 1000};
    TMany<TPair<const ASCIIPipeline*, PipeSubscriber>> mPipelines;
 };
 
@@ -83,6 +79,7 @@ protected:
 
    // Depth buffer                                                      
    mutable ASCIIBuffer<float> mDepth;
+   std::vector<Langulus::ASCIIRaster::ShadowMap> mShadowmaps;
 
    // The final, combined rendered layer image, after all pipelines,    
    // texturization and illumination. All layer's images are later      
@@ -132,7 +129,7 @@ public:
 
    void Create(Verb&);
    void Generate();
-   void Render(RenderConfig const&) const;
+   void Render(RenderConfig const&);
    void Teardown();
 
    auto GetStyle()  const noexcept -> Style;
@@ -149,7 +146,9 @@ private:
    void CompileInstance(ASCIIRenderable const*, Things::Instance const*, LOD&, ASCIICamera const&);
    void CompileLight(ASCIILight const*, Things::Instance const*, LOD&, ASCIICamera const&);
 
-   void RenderBatched(RenderConfig const&) const;
-   void RenderHierarchical(RenderConfig const&) const;
+   void BuildShadowmaps(ASCIICamera const&, Level, TMany<LightSubscriber>&);
+   auto Illuminate(TMany<LightSubscriber> const&, Vec4 const&, Vec3 const&) const -> RGBAf;
+   void RenderBatched(RenderConfig const&);
+   void RenderHierarchical(RenderConfig const&);
    void AddEdgeGlyphs(float clearDepth, ASCIICamera const&) const;
 };

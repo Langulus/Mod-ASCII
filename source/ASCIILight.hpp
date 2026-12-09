@@ -24,14 +24,13 @@ protected:
    Pin<RGBA, Tags::Color> mColor = Colors::White;
    TMany<Things::Instance const*> mInstances;
    LevelRange mLevelRange;
-   Scale2 mShadowmapSize = {64, 64};
-   Degrees mSpotlightSize = 90;
+   Real mPointRange = 8;
+   Real mPointIntensity = 1;
 
 public:
    ASCIILight(ASCIILayer const*, Neat const&);
 
    auto GetColor() const -> RGBA;
-   auto GetProjection(Range1 depth) const -> Mat4;
 
    void Refresh();
    void Teardown();

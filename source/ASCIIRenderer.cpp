@@ -107,7 +107,7 @@ void ASCIIRenderer::Draw() {
       }
 
       // Render all layers                                              
-      for (auto const& layer : mLayers) {
+      for (auto& layer : mLayers) {
          layer.Render(config);
 
          // Copy the result into the backbuffer                         

@@ -18,6 +18,7 @@ add_langulus_test(LangulusModASCIITest
 set_property(TARGET LangulusModASCIITest APPEND PROPERTY LINK_DEPENDS
    "$<TARGET_PROPERTY:LangulusModAssetsGeometry,SOURCE_DIR>/test/data/separate-indices.obj"
    "${CMAKE_CURRENT_SOURCE_DIR}/../demo/data/castle.obj"
+   "${CMAKE_CURRENT_SOURCE_DIR}/data/shadow-fixture.obj"
 )
 
 add_custom_command(
@@ -30,4 +31,7 @@ add_custom_command(
    COMMAND ${CMAKE_COMMAND} -E copy
       "${CMAKE_CURRENT_SOURCE_DIR}/../demo/data/castle.obj"
       "$<TARGET_FILE_DIR:LangulusModASCIITest>/data/assets/meshes/castle.obj"
+   COMMAND ${CMAKE_COMMAND} -E copy
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/shadow-fixture.obj"
+      "$<TARGET_FILE_DIR:LangulusModASCIITest>/data/assets/meshes/shadow-fixture.obj"
 )
