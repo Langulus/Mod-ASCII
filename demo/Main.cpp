@@ -11,19 +11,13 @@
 #include <Langulus/CppAPI/Physical.hpp>
 #include <Langulus/CppAPI/Mesh.hpp>
 #include <Langulus/CppAPI/Input.hpp>
-#include <Langulus/Event.hpp>
-#include <Langulus/Numbers/TAngle.hpp>
+#include <Langulus/Scene.hpp>
 #include <Langulus/Framerate.hpp>
 #include <Langulus/Profiler.hpp>
 #include <Langulus/Logger/HTML.hpp>
 
 using namespace Langulus;
 using Things::Thing;
-
-static void MoveInstance(Things::Instance* instance, auto&&... arguments) {
-   auto move = Verbs::Move {LglsFwd(arguments)...}.In(instance);
-   LglsAssert(move.Run(), "Couldn't move ASCII demo instance");
-}
 
 static void RunDemo() {
    // Create root entity                                                
@@ -49,42 +43,31 @@ static void RunDemo() {
    auto listenerPart = player->CreatePart<Things::InputListener>();
    auto cameraPart = player->CreatePart<Things::Instance>(Tags::Place {0, 20, 20});
    LglsAssert(listenerPart and cameraPart, "Couldn't create ASCII demo camera controls");
-   auto* camera = &cameraPart.As<Things::Instance>();
-   struct MovementKey {
-      RTTI::TMeta mKey;
-      Math::Vec3 mDirection;
-      bool mHeld = false;
-   };
-   MovementKey movementKeys[] {
-      {MetaTagOf<Keys::W>(),           Math::Vec3 {Axes::Forward<Real>}},
-      {MetaTagOf<Keys::S>(),           Math::Vec3 {Axes::Backward<Real>}},
-      {MetaTagOf<Keys::A>(),           Math::Vec3 {Axes::Left<Real>}},
-      {MetaTagOf<Keys::D>(),           Math::Vec3 {Axes::Right<Real>}},
-      {MetaTagOf<Keys::Space>(),       Math::Vec3 {Axes::Up<Real>}},
-      {MetaTagOf<Keys::LeftControl>(), Math::Vec3 {Axes::Down<Real>}}
-   };
-   listenerPart.As<Things::InputListener>().SetEventHandler([camera, &movementKeys](Things::EventQueue const& events) {
-      if (events.Find(Things::EventSignature {MetaTagOf<Events::WindowUnfocus>(), EventState::Point})) {
-         for (auto& key : movementKeys)
-            key.mHeld = false;
-         return;
-      }
-
-      if (const auto mouse = events.Find(Things::EventSignature {MetaTagOf<Events::MouseMove>(), EventState::Point})) {
-         const auto payload = mouse.GetVal().GetPayload();
-         const auto& delta = payload.As<Math::Vec2f>();
-         constexpr Real radiansPerMouseUnit = 0.005_real;
-         MoveInstance(camera, Math::Yaw {delta.x * radiansPerMouseUnit}, Math::Pitch {delta.y * radiansPerMouseUnit});
-      }
-
-      for (auto& key : movementKeys) {
-         const auto begin = events.Find(Things::EventSignature {key.mKey, EventState::Begin});
-         const auto end = events.Find(Things::EventSignature {key.mKey, EventState::End});
-         if (begin or end)
-            key.mHeld = begin and (not end
-               or begin.GetVal().GetTimestamp() > end.GetVal().GetTimestamp());
-      }
-   });
+   Things::ExecuteIn(**player, Flow::Code {R"(
+      (.InputListener) create (
+         Anticipator(Events::MouseMove, EventState::Point, {
+            (.Langulus::Things::Instance) move (Yaw(?.x * 0.005), Pitch(?.y * 0.005))
+         }),
+         Anticipator(Keys::W, EventState::Hold, {
+            (.Langulus::Things::Instance) move (Vec3(0, 0, 4), Relative)
+         }),
+         Anticipator(Keys::S, EventState::Hold, {
+            (.Langulus::Things::Instance) move*-1 (Vec3(0, 0, 4), Relative)
+         }),
+         Anticipator(Keys::A, EventState::Hold, {
+            (.Langulus::Things::Instance) move*-1 (Vec3(4, 0, 0), Relative)
+         }),
+         Anticipator(Keys::D, EventState::Hold, {
+            (.Langulus::Things::Instance) move (Vec3(4, 0, 0), Relative)
+         }),
+         Anticipator(Keys::Space, EventState::Hold, {
+            (.Langulus::Things::Instance) move (Vec3(0, 4, 0), Relative)
+         }),
+         Anticipator(Keys::LeftControl, EventState::Hold, {
+            (.Langulus::Things::Instance) move*-1 (Vec3(0, 4, 0), Relative)
+         })
+      )
+   )"});
 
    // Create a castle                                                   
    auto castle = root.CreateChild("Castle");
@@ -97,11 +80,10 @@ static void RunDemo() {
    sun->CreateParts<Things::Light>();
    auto sunPart = sun->CreatePart<Things::Instance>();
    LglsAssert(sunPart, "Couldn't create ASCII demo light instance");
-   auto* sunInstance = &sunPart.As<Things::Instance>();
-   const auto relative = MetaTagOf<Tags::Relative>();
-   // Tilt toward the sun before setting its azimuth. Subsequent yaw keeps this elevation.
-   MoveInstance(sunInstance, Math::Pitchd {45}, relative);
-   MoveInstance(sunInstance, Math::Yawd {90}, relative);
+   Things::ExecuteIn(**sun, Flow::Code {"(.Langulus::Things::Instance) move (Pitchd(45), Relative)"});
+   Things::ExecuteIn(**sun, Flow::Code {"(.Langulus::Things::Instance) move (Yawd(90), Relative)"});
+   // One radian per minute, in 16 ms Flow ticks.
+   sun->Run(Flow::Code {"(?.Langulus::Things::Instance) move^1 (Yaw(0.016 / 60), Relative)"});
 
    auto lamp = root.CreateChild("Tower lamp");
    lamp->CreatePart<Things::Light>(Things::Light::Point, 1.75_real, Tags::Size {20_real},
@@ -111,25 +93,8 @@ static void RunDemo() {
 
    // Loop until quit                                                   
    Framerate<60> fps;
-   for (;;) {
-      const auto dt = fps.GetDeltaTime();
-      if (not root.Update(dt))
-         break;
-
-      Math::Vec3 direction;
-      for (auto const& key : movementKeys) {
-         if (key.mHeld)
-            direction += key.mDirection;
-      }
-      if (not (direction == Math::Vec3 {})) {
-         // Physics scales this movement by the next step's delta time.
-         constexpr Real moveSpeed = 4;
-         MoveInstance(camera, direction * moveSpeed, relative);
-      }
-
-      MoveInstance(sunInstance, Math::Yaw {dt.Seconds() / Time {60s}.Seconds()}, relative);
+   while (root.Update(fps.GetDeltaTime()))
       fps.Tick();
-   }
 }
 
 int main(int, char**) {

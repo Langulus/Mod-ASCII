@@ -10,8 +10,16 @@ go up, and Left Ctrl to go down. Movement stops on release or loss of focus;
 it does not wait for keyboard auto-repeat. Startup and shutdown
 diagnostics are written to `ascii-demo.htm` in the same directory.
 
+The embedded Flow script in `demo/Main.cpp` creates the player's input
+anticipators at startup. The mouse `Point` reaction reads its delta from `?`.
+Each movement key runs its `Hold` reaction once per input update while pressed. SDL input
+uses the device queues. A scripted `emit` instead queues events for listeners
+on the current Thing and its descendants, to be handled on a later update.
+
 The castle is lit by a sun that sweeps around it at a fixed 45-degree
 elevation and a bright amber point light just above the tower's ground floor.
+The sun's Flow script uses `move^1` to advance its yaw once per 16 ms Flow
+tick, at one radian per minute. Longer frames can advance several Flow ticks.
 Each layer can use any number of directional and point lights. Directional
 lights use one shadow map; point lights use six, so additional shadow-casting
 lights increase rendering cost. Maps are rebuilt as the scene is rendered
